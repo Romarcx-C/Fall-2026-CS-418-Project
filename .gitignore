@@ -1,5 +1,5 @@
 # Jupyter Notebook checkpoints
-.ipynb_checkpoints
+.ipynb_checkpoints/
 */.ipynb_checkpoints/*
 
 # IPython / Jupyter local configurations
@@ -16,15 +16,59 @@ build/
 dist/
 *.egg-info/
 
-# Virtual environments
+# Virtual environments & Conda
 .env
-.venv
+.env.*
+.venv/
 env/
 venv/
 ENV/
+conda-meta/
 
 # Operating system & IDE files
 .DS_Store
 Thumbs.db
+Desktop.ini
 .vscode/
 .idea/
+*.swp
+*.swo
+
+# --- CS 418 Steam Project Specific ---
+
+# API keys, Steam Web API credentials, and local secrets
+secrets.json
+config.local.py
+*api_key*
+*.pem
+
+# Raw API scraping dumps, caches, and intermediate checkpoints
+# (Prevents hitting GitHub's 100MB file limit on raw review/store JSONs)
+data/raw/
+data/cache/
+data/checkpoints/
+*.jsonl
+*.pkl
+*.parquet
+*.sqlite
+*.db
+scraper.log
+*.log
+
+# Explicitly keep final cleaned CSVs and lookup tables
+!data/cleaned_*.csv
+!data/hardware_survey_lookup.csv
+
+# Jupyter nbconvert / LaTeX temporary PDF export artifacts
+*.tex
+*.aux
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+
+# Serialized ML models (if saving large trained weights locally)
+models/*.joblib
+models/*.h5
+models/*.pt
