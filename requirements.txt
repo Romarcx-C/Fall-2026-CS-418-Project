@@ -1,0 +1,26 @@
+# Core Data Manipulation & Math
+pandas>=2.0.0
+numpy>=1.24.0
+scipy>=1.10.0
+
+# API Scraping & HTML Parsing
+requests>=2.31.0
+beautifulsoup4>=4.12.0
+lxml>=4.9.0
+tqdm>=4.65.0
+
+# Data Visualization
+matplotlib>=3.7.0
+seaborn>=0.12.2
+plotly>=5.15.0
+
+# Machine Learning & NLP
+scikit-learn>=1.3.0
+nltk>=3.8.1
+vaderSentiment>=3.3.2
+
+# Jupyter Notebook & PDF Export
+jupyter>=1.0.0
+notebook>=7.0.0
+ipykernel>=6.25.0
+nbconvert>=7.7.0
