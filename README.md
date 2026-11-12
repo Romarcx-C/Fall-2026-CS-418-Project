@@ -66,14 +66,14 @@ Our data pipeline collects, cleans, and merges records across five sources using
 ```text
 Fall-2026-CS-418-Project/
 ├── data/
-│   ├── raw/                        # Raw JSON/CSV dumps from Steam & SteamSpy APIs
-│   ├── cleaned_steam_games.csv     # Cleaned game metadata, normalized specs & owner tiers
-│   ├── cleaned_steam_reviews.csv   # Cleaned user reviews, playtime & NLP flags
-│   └── hardware_survey_lookup.csv  # Steam Hardware Survey RAM/VRAM/GPU percentages
+│   ├── raw/                             # Raw JSON/CSV dumps from Steam & SteamSpy APIs
+│   ├── cleaned_steam_games.csv          # Cleaned game metadata, normalized specs & owner tiers
+│   ├── cleaned_steam_reviews.csv        # Cleaned user reviews, playtime & NLP flags
+│   └── hardware_survey_lookup.csv       # Steam Hardware Survey RAM/VRAM/GPU percentages
 ├── src/
-│   ├── scrape_steam.py             # API collection scripts (Steam Store, Reviews, SteamSpy)
-│   └── clean_normalize.py          # HTML/Regex parser for pc_requirements & feature engineering
-├── CS418_Group14_Progress_Report.ipynb           # CS 418 Progress Report (EDA, 5 Visualizations, 2 ML Models)
-├── Proposal_Group14.pdf            # Initial Project Proposal & Pitch Slides
-├── requirements.txt                # Python dependencies
-└── README.md                       # Project documentation
+│   ├── scrape_steam.py                  # API collection scripts (Steam Store, Reviews, SteamSpy)
+│   └── clean_normalize.py               # HTML/Regex parser for pc_requirements & feature engineering
+├── CS418_Group14_Progress_Report.ipynb  # CS 418 Progress Report (EDA, 5 Visualizations, 2 ML Models)
+├── Proposal_Group14.pdf                 # Initial Project Proposal & Pitch Slides
+├── requirements.txt                     # Python dependencies
+└── README.md                            # Project documentation
