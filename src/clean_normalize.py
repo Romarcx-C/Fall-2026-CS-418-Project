@@ -110,42 +110,50 @@ def parse_specs(html_str):
 
     return pd.Series([ram, vram, storage, gpu_str])
 
+def load_hw_survey_distributions(filepath="data/raw/hardware_survey_lookup.csv"):
+    """Load scraped Steam Hardware Survey RAM & VRAM distributions and normalize shares."""
+    if not os.path.exists(filepath):
+        return None, None
+    try:
+        hw_df = pd.read_csv(filepath)
+        if "size_gb" not in hw_df.columns or "share_pct" not in hw_df.columns:
+            return None, None
+
+        ram_df = hw_df[
+            hw_df["category"].str.upper().str.contains("SYSTEM RAM", na=False)
+            & hw_df["size_gb"].notna()
+            & hw_df["share_pct"].notna()
+        ].copy()
+        vram_df = hw_df[
+            hw_df["category"].str.upper().str.contains("VRAM", na=False)
+            & hw_df["size_gb"].notna()
+            & hw_df["share_pct"].notna()
+        ].copy()
+
+        if ram_df.empty or vram_df.empty:
+            return None, None
+
+        ram_df["weight"] = ram_df["share_pct"] / ram_df["share_pct"].sum()
+        vram_df["weight"] = vram_df["share_pct"] / vram_df["share_pct"].sum()
+        return ram_df, vram_df
+    except Exception:
+        return None, None
+
+RAM_SURVEY_DF, VRAM_SURVEY_DF = load_hw_survey_distributions()
 
 def compute_hw_accessibility(ram_gb, vram_gb):
     """
-    Estimate % of Steam Hardware Survey users who meet both Minimum RAM and Minimum VRAM.
-    Uses empirical cumulative distributions from the Steam Hardware & Software Survey.
+    Calculate % of Steam Hardware Survey users who meet both Minimum RAM and Minimum VRAM.
+    Uses scraped data/raw/hardware_survey_lookup.csv when available, with empirical fallback.
     """
-    # Empirical cumulative share of Steam PCs with >= X GB System RAM
-    if ram_gb <= 4:
-        ram_access = 0.985
-    elif ram_gb <= 8:
-        ram_access = 0.950
-    elif ram_gb <= 12:
-        ram_access = 0.850
-    elif ram_gb <= 16:
-        ram_access = 0.810
-    elif ram_gb <= 32:
-        ram_access = 0.340
-    else:
-        ram_access = 0.050
+    if RAM_SURVEY_DF is not None and VRAM_SURVEY_DF is not None:
+        ram_access = float(RAM_SURVEY_DF.loc[RAM_SURVEY_DF["size_gb"] >= ram_gb, "weight"].sum())
+        vram_access = float(VRAM_SURVEY_DF.loc[VRAM_SURVEY_DF["size_gb"] >= vram_gb, "weight"].sum())
+        return round(np.clip(ram_access * vram_access * 100.0, 1.0, 99.5), 1)
 
-    # Empirical cumulative share of Steam PCs with >= X GB VRAM
-    if vram_gb <= 1:
-        vram_access = 0.970
-    elif vram_gb <= 2:
-        vram_access = 0.935
-    elif vram_gb <= 4:
-        vram_access = 0.860
-    elif vram_gb <= 6:
-        vram_access = 0.785
-    elif vram_gb <= 8:
-        vram_access = 0.640
-    elif vram_gb <= 12:
-        vram_access = 0.255
-    else:
-        vram_access = 0.085
-
+    # Fallback empirical cumulative share of Steam PCs
+    ram_access = 0.985 if ram_gb <= 4 else (0.950 if ram_gb <= 8 else (0.850 if ram_gb <= 12 else (0.810 if ram_gb <= 16 else (0.340 if ram_gb <= 32 else 0.050))))
+    vram_access = 0.970 if vram_gb <= 1 else (0.935 if vram_gb <= 2 else (0.860 if vram_gb <= 4 else (0.785 if vram_gb <= 6 else (0.640 if vram_gb <= 8 else (0.255 if vram_gb <= 12 else 0.085)))))
     return round(ram_access * vram_access * 100.0, 1)
 
 
@@ -217,7 +225,21 @@ def clean_and_parse_games():
 def process_reviews(games_df=None):
     print("[Issue 7] Processing raw reviews (GetAppReviews/v1) for NLP flags, reviewer hardware, and refund risk...")
     try:
-        reviews_df = pd.read_csv("data/raw/raw_steam_reviews.csv")
+        reviews_df = pd.read_csv(
+            "data/raw/raw_steam_reviews.csv",
+            dtype={
+                "appid": "Int64",
+                "recommendationid": "Int64",
+                "voted_up": "boolean",
+                "received_for_free": "boolean",
+                "refunded": "boolean",
+                "playtime_at_review": "float64",
+                "playtime_forever": "float64",
+                "reviewer_ram_mb": "float64",
+                "reviewer_vram_mb": "float64"
+            },
+            low_memory=False
+        )
     except FileNotFoundError:
         print("raw_steam_reviews.csv not found. Ensure Issue 3 has been run.")
         return None

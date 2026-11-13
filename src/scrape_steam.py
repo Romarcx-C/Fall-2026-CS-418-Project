@@ -1,6 +1,8 @@
+import io
+import re
 import os
 from curl_cffi import requests
-import urllib.parse
+from bs4 import BeautifulSoup
 import pandas as pd
 import time
 import json
@@ -144,12 +146,11 @@ def scrape_steam_appdetails(target_appids):
 # ISSUE 3: Scrape User Reviews & Playtime (Steam Web API v1)
 # ==========================================
 def get_remaining_review_appids(filepath, target_appids):
-    """Only mark an appid as scraped if it actually has valid review rows."""
+    """Mark an appid as scraped if it is recorded in raw_steam_reviews.csv (including 0-review placeholders)."""
     if os.path.exists(filepath):
         try:
-            df = pd.read_csv(filepath, usecols=['appid', 'recommendationid'])
-            valid_df = df.dropna(subset=['recommendationid'])
-            scraped_appids = set(valid_df['appid'].dropna().astype(int))
+            df = pd.read_csv(filepath, usecols=['appid'])
+            scraped_appids = set(df['appid'].dropna().astype(int))
             return [a for a in target_appids if a not in scraped_appids]
         except Exception as e:
             print(f"Error reading {filepath}: {e}. Starting from scratch.")
@@ -197,6 +198,7 @@ def scrape_steam_reviews(target_appids, steam_api_key=None):
             params["key"] = steam_api_key
 
         reviews_list = []
+        api_call_succeeded = False
         attempts = 0
         
         while attempts < 3:
@@ -207,6 +209,8 @@ def scrape_steam_reviews(target_appids, steam_api_key=None):
                 if response.status_code == 200:
                     try:
                         data = response.json()
+                        api_call_succeeded = True  # Valid JSON response received
+                        
                         # New endpoint wraps results inside 'response'
                         resp_obj = data.get('response', data)
                         reviews = resp_obj.get('reviews', [])
@@ -234,6 +238,12 @@ def scrape_steam_reviews(target_appids, steam_api_key=None):
                         time.sleep(60)
                         continue
                         
+                elif response.status_code in (404, 410):
+                    # Game taken down / removed from Steam
+                    tqdm.write(f"AppID {appid} taken down (HTTP {response.status_code}). Marking as checked.")
+                    api_call_succeeded = True
+                    break
+
                 elif response.status_code == 429:
                     tqdm.write(f"HTTP 429 rate limit hit on appid {appid}. Pausing 60s...")
                     time.sleep(60)
@@ -246,8 +256,24 @@ def scrape_steam_reviews(target_appids, steam_api_key=None):
                 tqdm.write(f"Network error on reviews for appid {appid}: {e}")
                 time.sleep(3)
                 
-        # Only write to CSV if actual reviews were returned so failed calls can be retried
-        if reviews_list:
+        # Write to CSV if the API call succeeded (even if 0 reviews were returned)
+        if api_call_succeeded:
+            if not reviews_list:
+                # Placeholder row for games with 0 English reviews or taken down
+                # (clean_normalize.py automatically drops rows where recommendationid is NaN)
+                reviews_list = [{
+                    'appid': appid,
+                    'recommendationid': None,
+                    'voted_up': None,
+                    'review': None,
+                    'playtime_at_review': None,
+                    'playtime_forever': None,
+                    'received_for_free': None,
+                    'refunded': None,
+                    'reviewer_gpu': None,
+                    'reviewer_ram_mb': None,
+                    'reviewer_vram_mb': None
+                }]
             df_row = pd.DataFrame(reviews_list)
             df_row.to_csv(filepath, mode='a', header=not os.path.exists(filepath), index=False)
             
@@ -258,22 +284,133 @@ def scrape_steam_reviews(target_appids, steam_api_key=None):
 # ==========================================
 # ISSUE 4: Collect Player Hardware Baseline (HW Survey)
 # ==========================================
+def _parse_hw_size_gb(item_str, category_name):
+    """Convert Steam Hardware Survey strings ('16 GB', '8192 MB', 'More than 64 GB') to numeric GB."""
+    s = str(item_str).upper().replace(",", "")
+    cat_upper = category_name.upper()
+    if "OTHER" in s or "UNSPECIFIED" in s:
+        return None
+
+    tb_match = re.search(r"(\d+(?:\.\d+)?)\s*TB", s)
+    gb_match = re.search(r"(\d+(?:\.\d+)?)\s*GB", s)
+    mb_match = re.search(r"(\d+(?:\.\d+)?)\s*MB", s)
+
+    val_gb = None
+    if tb_match:
+        val_gb = float(tb_match.group(1)) * 1024.0
+    elif gb_match:
+        val_gb = float(gb_match.group(1))
+    elif mb_match:
+        val_gb = round(float(mb_match.group(1)) / 1024.0, 2)
+
+    if val_gb is not None:
+        if "LESS THAN" in s:
+            val_gb = max(0.5, val_gb * 0.5)
+        elif "MORE THAN" in s or "ABOVE" in s:
+            val_gb = val_gb + 16.0 if ("RAM" in cat_upper and "VRAM" not in cat_upper) else val_gb + 4.0
+    return val_gb
+
+
 def scrape_hardware_survey():
     filepath = 'data/raw/hardware_survey_lookup.csv'
     if os.path.exists(filepath):
         print("[Issue 4] Hardware Survey already scraped. Skipping.")
         return
 
-    print(f"[Issue 4] Scraping Steam Hardware Survey...")
+    print("[Issue 4] Scraping Steam Hardware Survey...")
     url = "https://store.steampowered.com/hwsurvey/"
     session = get_steam_session()
-    
+
+    target_keywords = [
+        "system ram",
+        "vram",
+        "video card description",
+        "hard drive",
+        "storage",
+    ]
+
     try:
-        response = session.get(url, timeout=20)
-        tables = pd.read_html(response.text)
-        hw_df = pd.concat(tables, ignore_index=True)
+        response = session.get(url, params={"l": "english"}, timeout=20)
+        response.raise_for_status()
+
+        soup = BeautifulSoup(response.text, "html.parser")
+        main_stats = soup.find("div", id="main_stats")
+
+        if not main_stats:
+            raise ValueError("Could not find #main_stats container on the page.")
+
+        records = []
+
+        # Match any stats_row or stats_row_on inside #main_stats
+        for row in main_stats.find_all("div", class_=re.compile(r"\bstats_row\b|\bstats_row_on\b")):
+            cat_div = row.find("div", class_=re.compile(r"\bstats_col_left\b"))
+            if not cat_div:
+                continue
+
+            category_name = " ".join(cat_div.get_text(strip=True).split())
+            if not any(kw in category_name.lower() for kw in target_keywords):
+                continue
+
+            # Locate the matching details container by ID (e.g. cat3 -> cat3_details) or next sibling
+            row_id = row.get("id", "")
+            details_div = None
+            if row_id:
+                details_div = main_stats.find("div", id=f"{row_id}_details")
+            if not details_div:
+                details_div = row.find_next_sibling("div", class_=re.compile(r"\bstats_row_details\b"))
+
+            detail_rows_added = 0
+            if details_div:
+                # Steam uses class="stats_col_mid data_row" inside stats_row_details
+                items = details_div.find_all("div", class_=re.compile(r"\bstats_col_mid\b"))
+                pcts = details_div.find_all("div", class_=re.compile(r"\bstats_col_right\b$"))
+                chgs = details_div.find_all("div", class_=re.compile(r"\bstats_col_right2\b"))
+
+                for idx, item_el in enumerate(items):
+                    item_text = " ".join(item_el.get_text(strip=True).split())
+                    if not item_text:
+                        continue
+
+                    pct_raw = pcts[idx].get_text(strip=True) if idx < len(pcts) else ""
+                    chg_raw = chgs[idx].get_text(strip=True) if idx < len(chgs) else ""
+                    pct_num = pd.to_numeric(pct_raw.replace("%", "").strip(), errors="coerce")
+
+                    records.append({
+                        "category": category_name,
+                        "row_type": "detail",
+                        "item": item_text,
+                        "size_gb": _parse_hw_size_gb(item_text, category_name),
+                        "percentage": pct_raw,
+                        "share_pct": pct_num,
+                        "change": chg_raw,
+                    })
+                    detail_rows_added += 1
+
+            # Fallback to summary row ONLY if no detail rows were found for this category
+            if detail_rows_added == 0:
+                top_item = row.find("div", class_=re.compile(r"\bstats_col_mid\b"))
+                top_pct = row.find("div", class_=re.compile(r"\bstats_col_right\b$"))
+                top_chg = row.find("div", class_=re.compile(r"\bstats_col_right2\b"))
+                item_text = top_item.get_text(strip=True) if top_item else ""
+                pct_raw = top_pct.get_text(strip=True) if top_pct else ""
+                pct_num = pd.to_numeric(pct_raw.replace("%", "").strip(), errors="coerce")
+
+                records.append({
+                    "category": category_name,
+                    "row_type": "summary",
+                    "item": item_text,
+                    "size_gb": _parse_hw_size_gb(item_text, category_name),
+                    "percentage": pct_raw,
+                    "share_pct": pct_num,
+                    "change": top_chg.get_text(strip=True) if top_chg else "",
+                })
+
+        if not records:
+            raise ValueError("No matching hardware categories were parsed from #main_stats.")
+
+        hw_df = pd.DataFrame(records)
         hw_df.to_csv(filepath, index=False)
-        print(f"[Issue 4] Saved Hardware Survey to hardware_survey_lookup.csv\n")
+        print(f"[Issue 4] Saved {len(hw_df)} rows across {hw_df['category'].nunique()} categories to {filepath}\n")
     except Exception as e:
         print(f"[Issue 4] Failed to fetch Hardware Survey: {e}")
 
