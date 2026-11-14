@@ -259,6 +259,8 @@ def process_reviews(games_df=None):
 
     # Engineer Playtime in Hours & Refund Window Proxy (< 2.0 hours + negative review OR explicit refunded flag)
     reviews_df["playtime_hours"] = np.round(reviews_df["playtime_at_review"].fillna(0) / 60.0, 2)
+    reviews_df["playtime_hours"] = reviews_df["playtime_hours"].clip(upper=1000.0)
+    reviews_df["playtime_hours_log"] = np.log1p(reviews_df["playtime_hours"])
     if "refunded" not in reviews_df.columns:
         reviews_df["refunded"] = False
     else:
@@ -319,12 +321,13 @@ def process_reviews(games_df=None):
 
     # Merge game-level review rates back into cleaned_steam_games.csv
     if games_df is not None:
-        for col in ["total_reviews", "early_negative_rate", "explicit_refund_rate", "perf_complaint_rate"]:
-            if col in games_df.columns:
-                games_df = games_df.drop(columns=[col])
+        cols_to_merge = game_level_agg.columns.tolist()
+        cols_to_drop = [col for col in cols_to_merge if col != "appid" and col in games_df.columns]
+        games_df = games_df.drop(columns=cols_to_drop)
+
         games_df = pd.merge(
             games_df,
-            game_level_agg[["appid", "total_reviews", "early_negative_rate", "explicit_refund_rate", "perf_complaint_rate"]],
+            game_level_agg,
             on="appid",
             how="left",
         )

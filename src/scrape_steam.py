@@ -1,12 +1,18 @@
 import io
 import re
 import os
+from dotenv import load_dotenv
 from curl_cffi import requests
 from bs4 import BeautifulSoup
 import pandas as pd
 import time
 import json
 from tqdm import tqdm
+
+load_dotenv()
+steam_key = os.getenv("STEAM_API_KEY")
+
+print("My key starts with:", steam_key[:4])
 
 # Ensure the data directory exists
 os.makedirs('data/raw', exist_ok=True)
@@ -178,89 +184,99 @@ def scrape_steam_reviews(target_appids, steam_api_key=None):
     base_url = "https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/"
     
     for appid in tqdm(remaining_appids, desc="User Reviews Scraper"):
-        # filter: 0 = Helpful, 1 = Recent, 2 = Updated
-        # review_type: 0 = All, 1 = Positive, 2 = Negative
-        # purchase_type: 0 = Steam, 1 = All, 2 = Non-Steam
-        payload = {
-            "appid": int(appid),
-            "filter": 1,                  # 1 = Recent (replaces filter='recent')
-            "languages": ["english"],     # Array of language strings
-            "day_range": 0,               # 0 = No time limit
-            "cursor": "*",                # Initial pagination cursor
-            "review_type": 0,             # 0 = All reviews
-            "purchase_type": 1,           # 1 = All purchase types
-            "num_per_page": 100,
-            "filter_offtopic_activity": False
-        }
-        
-        params = {"input_json": json.dumps(payload)}
-        if steam_api_key:
-            params["key"] = steam_api_key
-
+        current_cursor = "*"
         reviews_list = []
         api_call_succeeded = False
-        attempts = 0
         
-        while attempts < 3:
-            attempts += 1
-            try:
-                response = session.get(base_url, params=params, timeout=20)
-                
-                if response.status_code == 200:
-                    try:
-                        data = response.json()
-                        api_call_succeeded = True  # Valid JSON response received
-                        
-                        # New endpoint wraps results inside 'response'
-                        resp_obj = data.get('response', data)
-                        reviews = resp_obj.get('reviews', [])
-                        
-                        for r in reviews:
-                            author = r.get('author', {})
-                            hw = r.get('hardware', {})
-                            reviews_list.append({
-                                'appid': appid,
-                                'recommendationid': r.get('recommendationid'),
-                                'voted_up': r.get('voted_up'),
-                                'review': r.get('review'),
-                                'playtime_at_review': author.get('playtime_at_review'),
-                                'playtime_forever': author.get('playtime_forever'),
-                                'received_for_free': r.get('received_for_free'),
-                                'refunded': r.get('refunded', False),
-                                'reviewer_gpu': hw.get('adapter_description', ''),
-                                'reviewer_ram_mb': hw.get('system_ram', None),
-                                'reviewer_vram_mb': hw.get('vram_size', None)
-                            })
+        while True:
+            payload = {
+                "appid": int(appid),
+                "filter": 1,
+                "languages": ["english"],
+                "day_range": 0,
+                "cursor": current_cursor,
+                "review_type": 0,
+                "purchase_type": 1,
+                "num_per_page": 100,
+                "filter_offtopic_activity": False
+            }
+            
+            params = {"input_json": json.dumps(payload)}
+            if steam_api_key:
+                params["key"] = steam_api_key
+
+            page_success = False
+            attempts = 0
+            new_cursor = current_cursor
+            page_reviews_count = 0
+            
+            while attempts < 3:
+                attempts += 1
+                try:
+                    response = session.get(base_url, params=params, timeout=20)
+                    
+                    if response.status_code == 200:
+                        try:
+                            data = response.json()
+                            api_call_succeeded = True
+                            page_success = True
+                            
+                            resp_obj = data.get('response', data)
+                            reviews = resp_obj.get('reviews', [])
+                            page_reviews_count = len(reviews)
+                            
+                            # Extract the cursor for the next pagination batch
+                            new_cursor = resp_obj.get('cursor', current_cursor)
+                            
+                            for r in reviews:
+                                author = r.get('author', {})
+                                hw = r.get('hardware', {})
+                                reviews_list.append({
+                                    'appid': appid,
+                                    'recommendationid': r.get('recommendationid'),
+                                    'voted_up': r.get('voted_up'),
+                                    'review': r.get('review'),
+                                    'playtime_at_review': author.get('playtime_at_review'),
+                                    'playtime_forever': author.get('playtime_forever'),
+                                    'received_for_free': r.get('received_for_free'),
+                                    'refunded': r.get('refunded', False),
+                                    'reviewer_gpu': hw.get('adapter_description', ''),
+                                    'reviewer_ram_mb': hw.get('system_ram', None),
+                                    'reviewer_vram_mb': hw.get('vram_size', None)
+                                })
+                            break
+                            
+                        except ValueError:
+                            tqdm.write(f"Non-JSON response on appid {appid}. Pausing 60s...")
+                            time.sleep(60)
+                            continue
+                            
+                    elif response.status_code in (404, 410):
+                        tqdm.write(f"AppID {appid} taken down (HTTP {response.status_code}). Marking as checked.")
+                        api_call_succeeded = True
                         break
-                        
-                    except ValueError:
-                        tqdm.write(f"Non-JSON response on appid {appid}. Pausing 60s...")
+
+                    elif response.status_code == 429:
+                        tqdm.write(f"HTTP 429 rate limit hit on appid {appid}. Pausing 60s...")
                         time.sleep(60)
                         continue
+                    else:
+                        tqdm.write(f"HTTP {response.status_code} on appid {appid}: {response.text[:120]}")
+                        break
                         
-                elif response.status_code in (404, 410):
-                    # Game taken down / removed from Steam
-                    tqdm.write(f"AppID {appid} taken down (HTTP {response.status_code}). Marking as checked.")
-                    api_call_succeeded = True
-                    break
-
-                elif response.status_code == 429:
-                    tqdm.write(f"HTTP 429 rate limit hit on appid {appid}. Pausing 60s...")
-                    time.sleep(60)
-                    continue
-                else:
-                    tqdm.write(f"HTTP {response.status_code} on appid {appid}: {response.text[:120]}")
-                    break
+                except Exception as e:
+                    tqdm.write(f"Network error on reviews for appid {appid}: {e}")
+                    time.sleep(3)
                     
-            except Exception as e:
-                tqdm.write(f"Network error on reviews for appid {appid}: {e}")
-                time.sleep(3)
+            # Break pagination if network failed, no new reviews were found, or cursor didn't update
+            if not page_success or page_reviews_count == 0 or new_cursor == current_cursor:
+                break
                 
-        # Write to CSV if the API call succeeded (even if 0 reviews were returned)
+            current_cursor = new_cursor
+            time.sleep(1.0) # Avoid tripping rate limits between pages
+            
         if api_call_succeeded:
             if not reviews_list:
-                # Placeholder row for games with 0 English reviews or taken down
-                # (clean_normalize.py automatically drops rows where recommendationid is NaN)
                 reviews_list = [{
                     'appid': appid,
                     'recommendationid': None,
@@ -277,7 +293,7 @@ def scrape_steam_reviews(target_appids, steam_api_key=None):
             df_row = pd.DataFrame(reviews_list)
             df_row.to_csv(filepath, mode='a', header=not os.path.exists(filepath), index=False)
             
-        time.sleep(2.0)  # Anonymous calls on GetAppReviews have a stricter rate limit than with a key
+        time.sleep(2.0)
 
     print(f"\n[Issue 3] Reviews collection complete.\n")
 
@@ -422,7 +438,7 @@ if __name__ == "__main__":
     
     target_appids = get_master_list()
     scrape_steam_appdetails(target_appids)
-    scrape_steam_reviews(target_appids)
+    scrape_steam_reviews(target_appids, steam_api_key=steam_key)
     scrape_hardware_survey()
     
     print("Pipeline Execution Complete!")
