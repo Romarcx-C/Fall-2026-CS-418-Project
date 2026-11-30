@@ -3,6 +3,7 @@
 **Course:** CS 418 – Introduction to Data Science (Fall 2026)  
 **Group:** Group 14  
 **Repository:** [https://github.com/Romarcx-C/Fall-2026-CS-418-Project](https://github.com/Romarcx-C/Fall-2026-CS-418-Project)
+**Slides:** [https://uic365-my.sharepoint.com/:p:/r/personal/ayoe_uic_edu/Documents/final%20project.pptx?d=wbfa5269c16c44a50ad1de4c3e06600a6&csf=1&web=1&e=8MIoQj](https://uic365-my.sharepoint.com/:p:/r/personal/ayoe_uic_edu/Documents/final%20project.pptx?d=wbfa5269c16c44a50ad1de4c3e06600a6&csf=1&web=1&e=8MIoQj)
 
 ---
 
